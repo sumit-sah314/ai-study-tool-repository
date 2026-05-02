@@ -14,15 +14,15 @@ import { useRecentDocuments } from "../../hooks/useRecentDocuments";
 // ── File-type badge styles ──────────────────────────────────────────────────
 
 const FILE_TYPE_STYLES = {
-  pdf:  { bg: "bg-red-100",    text: "text-red-700"    },
-  pptx: { bg: "bg-orange-100", text: "text-orange-700" },
-  docx: { bg: "bg-blue-100",   text: "text-blue-700"   },
-  png:  { bg: "bg-green-100",  text: "text-green-700"  },
-  jpg:  { bg: "bg-green-100",  text: "text-green-700"  },
-  jpeg: { bg: "bg-green-100",  text: "text-green-700"  },
+  pdf:  { bg: "bg-red-100 dark:bg-red-900/30",    text: "text-red-700 dark:text-red-300" },
+  pptx: { bg: "bg-orange-100 dark:bg-orange-900/30", text: "text-orange-700 dark:text-orange-300" },
+  docx: { bg: "bg-blue-100 dark:bg-blue-900/30",   text: "text-blue-700 dark:text-blue-300" },
+  png:  { bg: "bg-green-100 dark:bg-green-900/30", text: "text-green-700 dark:text-green-300" },
+  jpg:  { bg: "bg-green-100 dark:bg-green-900/30", text: "text-green-700 dark:text-green-300" },
+  jpeg: { bg: "bg-green-100 dark:bg-green-900/30", text: "text-green-700 dark:text-green-300" },
 };
 
-const DEFAULT_BADGE = { bg: "bg-gray-100", text: "text-gray-700" };
+const DEFAULT_BADGE = { bg: "bg-gray-100 dark:bg-gray-800", text: "text-gray-700 dark:text-gray-300" };
 
 function FileTypeBadge({ fileType }) {
   const type = (fileType ?? "").toLowerCase();
@@ -58,22 +58,38 @@ function formatRelativeTime(timestamp) {
 
 function RecentDocumentCard({ doc, onResume }) {
   return (
-    <div className="flex items-center justify-between gap-4 p-4 rounded-xl border border-gray-100 hover:border-gray-200 hover:bg-gray-50 transition-colors">
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium text-gray-900 truncate">{doc.fileName ?? "Untitled document"}</p>
+    <div className="
+      flex items-center justify-between gap-4 p-4 rounded-2xl
+      border border-gray-100 dark:border-gray-700
+      bg-white dark:bg-gray-900
+      hover:shadow-md hover:-translate-y-[2px]
+      transition-all duration-300
+    ">
+      <div className="flex items-center gap-4 flex-1 min-w-0">
+
+        {/* Icon */}
+        <div className="w-12 h-12 rounded-xl bg-blue-50 dark:bg-blue-900/30 flex items-center justify-center text-xl">
+          📄
+        </div>
+
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-gray-900 dark:text-white truncate">
+            {doc.fileName ?? "Untitled document"}
+          </p>
+
         <div className="flex items-center gap-2 mt-1">
           <FileTypeBadge fileType={doc.fileType} />
-          <span className="text-xs text-gray-400">
-            {formatRelativeTime(doc.lastAccessed)}
+          {doc.topic && (
+            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300">
+              {doc.topic}
+            </span>
+          )}
+          <span className="text-xs text-gray-400 dark:text-gray-500">
+            {formatRelativeTime(doc.uploadedAt)}
           </span>
         </div>
       </div>
-      <button
-        onClick={() => onResume(doc.id)}
-        className="shrink-0 text-sm font-medium text-blue-600 hover:text-blue-700 px-3 py-1.5 rounded-lg hover:bg-blue-50 transition-colors"
-      >
-        Resume
-      </button>
+    </div>
     </div>
   );
 }
@@ -82,11 +98,21 @@ function RecentDocumentCard({ doc, onResume }) {
 
 function EmptyRecentDocuments() {
   return (
-    <div className="flex flex-col items-center justify-center py-10 text-center">
-      <Upload className="w-10 h-10 text-gray-300 mb-3" />
-      <p className="text-sm font-medium text-gray-500">No recent activity yet.</p>
-      <p className="text-xs text-gray-400 mt-1">
-        Upload your first document to begin studying.
+    <div className="
+      flex flex-col items-center justify-center py-12 text-center
+      border-2 border-dashed border-gray-200 dark:border-gray-700
+      rounded-2xl
+    ">
+      <div className="w-20 h-20 rounded-2xl bg-blue-50 dark:bg-blue-900/30 flex items-center justify-center text-4xl mb-4">
+        📚
+      </div>
+
+      <p className="text-lg font-semibold text-gray-700 dark:text-gray-200">
+        No recent activity yet
+      </p>
+
+      <p className="text-gray-500 dark:text-gray-400 mt-2 max-w-sm">
+        Upload your first document to start generating summaries and quizzes.
       </p>
     </div>
   );
@@ -104,25 +130,43 @@ export function RecentDocuments() {
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 mb-8">
-      <h2 className="text-lg font-semibold text-gray-900 mb-4">Recent Activity</h2>
+    <div className="
+      bg-white dark:bg-gray-900
+      rounded-3xl
+      border border-gray-200 dark:border-gray-700
+      shadow-sm
+      p-6
+      transition-colors
+    ">
+      
+      {/* Header */}
+      <div className="flex items-center justify-between mb-5">
+        <h2 className="text-xl font-bold text-gray-900 dark:text-white">
+          Recent Activity
+        </h2>
+      </div>
 
+      {/* Content */}
       {loading ? (
         <div className="space-y-3">
           {[1, 2, 3].map((n) => (
-            <div key={n} className="animate-pulse flex items-center gap-4 p-4 rounded-xl border border-gray-100">
+            <div
+              key={n}
+              className="animate-pulse flex items-center gap-4 p-4 rounded-2xl border border-gray-100 dark:border-gray-700"
+            >
+              <div className="w-12 h-12 bg-gray-200 dark:bg-gray-700 rounded-xl" />
               <div className="flex-1 space-y-2">
-                <div className="h-4 bg-gray-200 rounded w-2/3" />
-                <div className="h-3 bg-gray-100 rounded w-1/3" />
+                <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-2/3" />
+                <div className="h-3 bg-gray-100 dark:bg-gray-800 rounded w-1/3" />
               </div>
-              <div className="h-8 w-16 bg-gray-100 rounded-lg" />
+              <div className="h-8 w-16 bg-gray-100 dark:bg-gray-800 rounded-lg" />
             </div>
           ))}
         </div>
       ) : documents.length === 0 ? (
         <EmptyRecentDocuments />
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-3">
           {documents.map((doc) => (
             <RecentDocumentCard key={doc.id} doc={doc} onResume={handleResume} />
           ))}

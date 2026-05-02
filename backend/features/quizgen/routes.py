@@ -4,18 +4,17 @@ import sys
 
 from flask import Blueprint, jsonify, request
 from dotenv import load_dotenv
-from openai import OpenAI
+from openai import AsyncOpenAI
 from .integrity_logger import log_integrity_result
 from .integrity_service import run_integrity_checks, run_llm_verification
 from .validators import validate_quiz, validate_answers, validate_topic
 import requests
 from qdrant_client.models import Filter, FieldCondition, MatchValue, PayloadSchemaType
+from embeddings.qdrant_store import get_client, COLLECTION_NAME
+from .service import generate_adaptive_quiz
 
 # Allow import from sibling embeddings folder
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "embeddings")))
-
-from embeddings.qdrant_store import get_client, COLLECTION_NAME
-from .service import generate_quiz_from_notes
 
 quiz_bp = Blueprint("quiz_bp", __name__)
 
@@ -24,13 +23,20 @@ ANALYTICS_URL = "http://127.0.0.1:5000/api/progress/submit-quiz"
 DEV_USER_ID = "test-user-123"
 
 
-def persist_quiz_attempt(topic, score, total_questions, user_id=DEV_USER_ID):
+def persist_quiz_attempt(topic, score, total_questions, user_id=DEV_USER_ID,
+                         questions=None, answers=None, incorrect=None):
     payload = {
         "user_id": user_id,
         "topic": topic,
         "score": score,
         "total_questions": total_questions,
     }
+    if questions is not None:
+        payload["questions"] = questions
+    if answers is not None:
+        payload["answers"] = answers
+    if incorrect is not None:
+        payload["incorrect"] = incorrect
 
     response = requests.post(ANALYTICS_URL, json=payload, timeout=5)
     response.raise_for_status()
@@ -43,10 +49,14 @@ def quiz_health():
 
 
 @quiz_bp.post("/generate")
-def generate_quiz():
+async def generate_quiz():
     data = request.get_json(silent=True) or {}
+    # read notes and doc_id from request, stripping whitespace and defaulting to empty string if not provided
     notes = (data.get("notes") or "").strip()
     doc_id = (data.get("doc_id") or "").strip()
+    # read question_count from request, default to 5 if not provided
+    # accepted values: 3, 5, 10, 15 —> validated in generate_adaptive_quiz
+    question_count = int(data.get("question_count", 5))
 
     if not notes and not doc_id:
         return jsonify({"error": "Provide either 'notes' or 'doc_id'."}), 400
@@ -89,7 +99,7 @@ def generate_quiz():
             if not notes.strip():
                 return jsonify({"error": "Document chunks were found, but no text was available."}), 400
 
-        quiz_obj = generate_quiz_from_notes(notes)
+        quiz_obj = await generate_adaptive_quiz(notes, question_count=question_count)
         validate_quiz(quiz_obj)
 
         rule_result = run_integrity_checks(quiz_obj, notes)
@@ -110,8 +120,8 @@ def generate_quiz():
         print(f"[INTEGRITY] Rule checks passed — proceeding to LLM verification.")
 
         load_dotenv()
-        openai_client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-        llm_result = run_llm_verification(quiz_obj, notes, openai_client)
+        openai_client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+        llm_result = await run_llm_verification(quiz_obj, notes, openai_client)
         llm_pass_count = len(llm_result["passed"])
         llm_fail_count = len(llm_result["failed"])
         llm_pct = round((llm_pass_count / total_questions) * 100, 1) if total_questions else 0
@@ -186,6 +196,9 @@ def score_quiz():
                 score=score,
                 total_questions=total,
                 user_id=user_id,
+                questions=[{"question": q["question"], "choices": q["choices"], "correct_index": q["correct_index"]} for q in questions],
+                answers=answers,
+                incorrect=incorrect,
             )
             analytics_saved = True
         except Exception as exc:

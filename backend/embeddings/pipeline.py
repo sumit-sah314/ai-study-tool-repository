@@ -43,9 +43,22 @@ from features.upload.firebase_storage import (
     mark_document_ready,
     mark_document_error,
     store_ocr_text,
+    store_document_topic,
 )
 
 IMAGE_MIME_TYPES = {"image/jpeg", "image/png"}
+
+LOW_CONFIDENCE_THRESHOLD = 0.70
+
+
+def _mean_confidence(chunks: list) -> float:
+    """Returns the average OCR confidence across all blocks, or 1.0 if unavailable."""
+    scores = [
+        c["metadata"]["confidence"]
+        for c in chunks
+        if isinstance(c.get("metadata"), dict) and "confidence" in c["metadata"]
+    ]
+    return sum(scores) / len(scores) if scores else 1.0
 
 def process_document(
     file_bytes: bytes,
@@ -96,7 +109,17 @@ def process_document(
             # Embedding happens in process_confirmed_ocr_text() once confirmed.
             ocr_text = "\n\n".join(c["text"] for c in chunks)
             store_ocr_text(doc_id, ocr_text)
-            update_document_status(doc_id, "pending_review")
+
+            avg_conf = _mean_confidence(chunks)
+            extra = None
+            if avg_conf < LOW_CONFIDENCE_THRESHOLD:
+                extra = {
+                    "ocr_warning": (
+                        f"Low OCR confidence ({avg_conf:.0%}). "
+                        "The extracted text may contain errors — review carefully before confirming."
+                    )
+                }
+            update_document_status(doc_id, "pending_review", extra)
             print(f"[PIPELINE] OCR complete for '{file_name}' — awaiting user review.")
             return
 
@@ -156,6 +179,13 @@ def process_document(
     mark_document_ready(doc_id, vector_ids)
     print(f"[PIPELINE] Done — '{file_name}': {len(vector_ids)} vectors stored.")
 
+    try:
+        from features.quizgen.topic_classifier import classify_document_topic
+        topic = classify_document_topic(doc_id)
+        store_document_topic(doc_id, topic)
+    except Exception as exc:
+        print(f"[PIPELINE] Warning: topic classification failed for '{file_name}': {exc}")
+
 
 def process_confirmed_ocr_text(
     text: str,
@@ -214,3 +244,10 @@ def process_confirmed_ocr_text(
 
     mark_document_ready(doc_id, vector_ids)
     print(f"[PIPELINE] Done — '{file_name}': {len(vector_ids)} confirmed OCR vectors stored.")
+
+    try:
+        from features.quizgen.topic_classifier import classify_document_topic
+        topic = classify_document_topic(doc_id)
+        store_document_topic(doc_id, topic)
+    except Exception as exc:
+        print(f"[PIPELINE] Warning: topic classification failed for '{file_name}': {exc}")

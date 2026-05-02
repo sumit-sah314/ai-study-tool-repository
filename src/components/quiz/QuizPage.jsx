@@ -1,140 +1,40 @@
-import { useState, useEffect } from "react";
+/**
+ * QuizPage.jsx
+ *
+ * Main component for quiz generation, taking user input and displaying quiz questions.
+ * Manages all state related to the quiz flow: input, questions, answers, results.
+ * Delegates presentation to QuizGenerator and QuizResults components. SRP compliant.
+ */
+
+import { useState, useEffect, useMemo } from "react";
 import { generateQuiz, scoreQuiz, getWeakTopics } from "../../services/quizService";
+import { shuffleArray } from "../../utils/shuffleArray";
 import { useAuth } from "../../hooks/useAuth";
 import { collection, query, where, getDocs } from "firebase/firestore";
 import { db } from "../../config/firebase";
+import QuizGenerator from "./QuizGenerator"
+import QuizResults from "./QuizResults";
+import QuizLoadingScreen from "./QuizLoadingScreen";
+import { useQuizSuggestions } from "../../hooks/useQuizSuggestions";
+import { BRAND_BLUE, primaryButtonStyle, secondaryButtonStyle, disabledButtonStyle, layoutStyle } from "./quizStyles";
+import { useLocation, useNavigate } from "react-router-dom";
 
-// Kept same UI structure as before for simplicity... to be improved later. 
-// Note: Design is wacky now, will apply OCP later on
-// Connects to the backend ans wanted!
-
-// center the quiz container vertically and horizontally, with some padding on smaller screens
-
-const BRAND_BLUE = "#2563eb"; // consistent brand color for primary actions 
-
-const layoutStyle = {
-  minHeight: "100vh",
-  display: "flex",
-  justifyContent: "center",
-  alignItems: "center",
-  padding: 24,            
-  backgroundColor: "#f9fafb",
-};
-
-
-  const resultCardStyle = {
-    width: "100%",
-    maxWidth: 760,
-    backgroundColor: "white",
-    borderRadius: 16,
-    padding: 32,
-    boxShadow: "0 10px 30px rgba(0,0,0,0.08)",
-  };
-
-  const resultHeaderStyle = {
-    textAlign: "center",
-    marginBottom: 24,
-  };
-
-  const scoreSummaryStyle = {
-    textAlign: "center",
-    padding: 20,
-    borderRadius: 12,
-    backgroundColor: "#eff6ff",
-    border: "1px solid #bfdbfe",
-    marginBottom: 24,
-  };
-
-  const resultSectionStyle = {
-    marginTop: 24,
-  };
-
-  const resultSectionTitleStyle = {
-    marginBottom: 12,
-    fontSize: 20,
-    fontWeight: 600,
-    color: "#111827",
-  };
-
-  const restartButtonWrapperStyle = {
-    display: "flex",
-    justifyContent: "center",
-    marginTop: 28,
-  };
-
-const baseButtonStyle = {
-  padding: "10px 16px",
-  borderRadius: 8,
-  border: "1px solid #d1d5db",
-  cursor: "pointer",
-  fontWeight: 500,
-};
-
-const primaryButtonStyle = {
-  ...baseButtonStyle,
-  backgroundColor: BRAND_BLUE,
-  color: "white",
-  border: `1px solid ${BRAND_BLUE}`,
-};
-
-const secondaryButtonStyle = {
-  ...baseButtonStyle,
-  backgroundColor: "white",
-  color: "#111827",
-};
-
-const disabledButtonStyle = {
-  opacity: 0.6,
-  cursor: "not-allowed",
-};
-
-  const TOPIC_OPTIONS = [
-  "Calculus",
+const TOPIC_OPTIONS = [
+  "Math",
+  "Science",
+  "History",
+  "Programming",
   "Biology",
   "Chemistry",
   "Physics",
-  "History",
-  "Computer Science",
-  "Psychology",
   "English",
-  "Economics",
-  "Other",
-]; // predefined topics for user to select from, can be extended as needed
-
-  const reviewCardStyle = {
-    backgroundColor: "#f8fafc",
-    border: "1px solid #e5e7eb",
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 12,
-  };
-
-  const reviewQuestionStyle = {
-    fontWeight: 600,
-    color: "#111827",
-    marginBottom: 8,
-  };
-
-  const reviewLabelStyle = {
-    fontSize: 14,
-    fontWeight: 600,
-    color: "#374151",
-  };
-
-  const correctAnswerStyle = {
-    color: "#16a34a",
-    fontWeight: 600,
-  };
-
-  const incorrectAnswerStyle = {
-    color: "#dc2626",
-    fontWeight: 600,
-  };
+];
 
 export function QuizPage() {
+  const location = useLocation();
+  const navigate = useNavigate();
   const { user } = useAuth(); // get current user for personalized analysis
-  console.log("Current user:", user); // debug log to verify user object
-  console.log("User UID:", user?.uid); 
+ 
   
   const analyticsUserId = user?.uid || "test-user-123"; // for  a temporary measure to connect to the backend
   const [notes, setNotes] = useState("");
@@ -150,12 +50,28 @@ export function QuizPage() {
   const [loadingGen, setLoadingGen] = useState(false);
   const [loadingScore, setLoadingScore] = useState(false);
   const [error, setError] = useState("");
-  const [weakTopics, setWeakTopics] = useState([]); // new states for personalized quiz-generation. (wll use in future tasks)
-  const [loadingAnalysis, setLoadingAnalysis] = useState(false); // state to track loading 
+  const [weakTopics, setWeakTopics] = useState([]);
+  const [loadingAnalysis, setLoadingAnalysis] = useState(false);
+  const [preQuizWeakTopics, setPreQuizWeakTopics] = useState([]);
+
+  const weakTopicNames = useMemo(
+    () => weakTopics.filter((t) => t.is_weak).map((t) => t.topic),
+    [weakTopics]
+  );
+  const { suggestions, loading: suggestionsLoading } = useQuizSuggestions(weakTopicNames, user?.uid);
 
   const [userDocs, setUserDocs] = useState([]); // state to hold user's uploaded documents for doc-based quiz generation
   const [selectedDocId, setSelectedDocId] = useState(""); // state to track which document the user has selected for quiz generation
   const [inputMode, setInputMode] = useState("docs"); // "docs" | "notes"
+
+  const [questionCount, setQuestionCount] = useState(5); // defaults to 5 — matches backend default
+
+  useEffect(() => {
+    if (!user) return;
+    getWeakTopics(user.uid)
+      .then(setPreQuizWeakTopics)
+      .catch(() => {});
+  }, [user]);
 
   useEffect(() => { // fetch user's uploaded documents on component mount, if user is logged in
   if (!user) return;
@@ -174,6 +90,31 @@ export function QuizPage() {
   fetchDocs();
 }, [user]);
 
+  // On mount, check for retake state
+  useEffect(() => {
+    if (location.state?.questions) {
+      setQuiz({ questions: location.state.questions, topic: location.state.topic });
+      setTopic(location.state.topic || "");
+      setCurrent(0);
+      setSelected(null);
+      setAnswers(new Array(location.state.questions.length).fill(null));
+      navigate("/quiz", { replace: true, state: {} });
+    }
+    // eslint-disable-next-line
+  }, []);
+
+  // Runs whenever navigation state changes, handles doc pre-selection
+  useEffect(() => {
+    if (!location.state?.doc) return;
+    const doc = location.state.doc;
+    setSelectedDocId(doc.id);
+    setTopic(doc.topic || "");
+    setInputMode("docs");
+    setQuiz(null);
+    setResult(null);
+    navigate("/quiz", { replace: true, state: {} });
+  }, [location.state]);
+
   const questions = quiz?.questions || [];
   const q = questions[current];
   const isLast = current === questions.length - 1;
@@ -191,8 +132,8 @@ export function QuizPage() {
 
     try {
       const newQuiz = inputMode === "docs"
-        ? await generateQuiz({ docId: selectedDocId })
-        : await generateQuiz({ notes });
+        ? await generateQuiz({ docId: selectedDocId, questionCount })
+        : await generateQuiz({ notes, questionCount });
       // resets the quiz UI
 
       setQuiz(newQuiz);
@@ -285,255 +226,159 @@ export function QuizPage() {
     setTopic(""); // reset topic selection as well
     setWeakTopics([]);
     setLoadingAnalysis(false);
+    setQuestionCount(5); // reset to default
   }
+
+  async function handleRegenerate() {
+    setResult(null);
+    setQuiz(null);
+    setCurrent(0);
+    setSelected(null);
+    setAnswers([]);
+    setError("");
+    setWeakTopics([]);
+    setLoadingAnalysis(false);
+    await handleGenerate();
+  }
+
+  function handleRetake() {
+    setResult(null);
+    setCurrent(0);
+    setSelected(null);
+    setAnswers(new Array(quiz.questions.length).fill(null));
+    setError("");
+    setWeakTopics([]);
+    setLoadingAnalysis(false);
+    setQuiz({ ...quiz, questions: shuffleArray(quiz.questions) });
+  }
+
+  if (loadingGen) {
+  return <QuizLoadingScreen topic={topic} questionCount={questionCount} />;
+} // loading state while quiz is being generated
+
 
   // --- UI states ---
   if (!quiz) {
-
-    return (
-      
-<div style={layoutStyle}>
-      <div style={{ padding: 28, maxWidth: 800, width: "100%" }}>
-        <h2>Generate Quiz</h2>
-
-        {/* Mode toggle... notes or docs */}
-        <div style={{ display: "flex", gap: 8, marginBottom: 20, marginTop: 12 }}>
-          <button
-            type="button"
-            onClick={() => setInputMode("docs")}
-            style={{
-              ...baseButtonStyle,
-              ...(inputMode === "docs" ? primaryButtonStyle : secondaryButtonStyle),
-            }}
-          >
-            My Documents
-          </button>
-          <button
-            type="button"
-            onClick={() => setInputMode("notes")}
-            style={{
-              ...baseButtonStyle,
-              ...(inputMode === "notes" ? primaryButtonStyle : secondaryButtonStyle),
-            }}
-          >
-            Paste Notes
-          </button>
-        </div>
-
-        {/* Doc picker NEW !!!! */}
-        {inputMode === "docs" && (
-          <div>
-            <p style={{ color: "#6b7280", marginBottom: 12 }}>
-              Select a document you've already uploaded to generate a quiz from.
-            </p>
-            <select
-              value={selectedDocId}
-              onChange={(e) => setSelectedDocId(e.target.value)}
-              style={{
-                width: "100%",
-                padding: 12,
-                borderRadius: 8,
-                border: "1px solid #d1d5db",
-                marginBottom: 12,
-                backgroundColor: "white",
-              }}
-            >
-              <option value="">Select a document…</option>
-              {userDocs.map((doc) => (
-                <option key={doc.id} value={doc.id}>
-                  {doc.fileName}
-                </option>
-              ))}
-            </select>
-
-            {userDocs.length === 0 && (
-              <p style={{ color: "#9ca3af", fontSize: 14 }}>
-                No documents found. Upload a file first.
-              </p>
-            )}
-          </div>
-        )}
-
-        {inputMode === "notes" && (
-          <textarea
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            rows={8}
-            placeholder="Paste your notes here..."
-            style={{ width: "100%", padding: 12, borderRadius: 8 }}
-          />
-        )}
-        <select
-          value={topic}
-          onChange={(e) => setTopic(e.target.value)}
-          style={{
-            width: "100%",
-            padding: 12,
-            borderRadius: 8,
-            border: "1px solid #d1d5db",
-            marginTop: 12,
-            marginBottom: 12,
-            backgroundColor: "white",
-          }}
-        >
-          <option value="">Select a topic</option>
-          {TOPIC_OPTIONS.map((option) => (
-            <option key={option} value={option}>
-              {option}
-            </option>
-          ))}
-        </select>
-
-        <button
-          onClick={handleGenerate}
-          disabled={loadingGen || (!notes.trim() && !selectedDocId) || !topic}
-          style={{
-            ...primaryButtonStyle,
-            marginTop: 12,
-            ...(loadingGen || (!notes.trim() && !selectedDocId) || !topic
-              ? disabledButtonStyle
-              : {}),
-          }}
-        >
-          {loadingGen ? "Generating..." : "Generate"}
-        </button>
-
-        {error && <p style={{ color: "red", marginTop: 12 }}>{error}</p>}
-      </div>
-    </div>
+  return (
+    <QuizGenerator
+      user={user}
+      inputMode={inputMode}
+      setInputMode={setInputMode}
+      notes={notes}
+      setNotes={setNotes}
+      userDocs={userDocs}
+      selectedDocId={selectedDocId}
+      setSelectedDocId={setSelectedDocId}
+      topic={topic}
+      setTopic={setTopic}
+      loadingGen={loadingGen}
+      error={error}
+      handleGenerate={handleGenerate}
+      questionCount={questionCount}
+      setQuestionCount={setQuestionCount}
+    />
   );
-  }
-
+}
 
   if (result) {
     return (
-      <div style={layoutStyle}>
-        <div style={resultCardStyle}>
-          <div style={resultHeaderStyle}>
-            <h2 style={{ fontSize: 28, marginBottom: 8}}>Quiz Completed</h2>
-            <p style={{ color: "#6b7280" }}>Here's how you did and what to focus on next</p>
-          </div>
+      <QuizResults
+        result={result}
+        quiz={quiz}
+        weakTopics={weakTopics}
+        loadingAnalysis={loadingAnalysis}
+        suggestions={suggestions}
+        suggestionsLoading={suggestionsLoading}
+        onSelectDoc={(doc) => navigate("/quiz", { state: { doc } })}
+        error={error}
+        handleRestart={handleRestart}
+        handleRetake={handleRetake}
+        handleRegenerate={handleRegenerate}
+      />
+    );
+  }
+  
 
-          <div style={scoreSummaryStyle}>
-            <p style ={{ margin: 0, fontSize: 18, fontWeight: 600 }}>
-          Score: {result.score} / {result.total} ({result.percentage}%)
-        </p>
-
-          </div>
-
-        {result.incorrect?.length > 0 && (
-  <div style={resultSectionStyle}>
-    <h3 style={resultSectionTitleStyle}>Review Incorrect Answers</h3>
-
-    {result.incorrect.map((x) => (
-      <div key={x.question_index} style={reviewCardStyle}>
-        <p style={reviewQuestionStyle}>
-          Question {x.question_index + 1}: {x.question}
-        </p>
-
-        <p style={{ margin: "6px 0" }}>
-          <span style={reviewLabelStyle}>Correct Answer: </span>
-          <span style={correctAnswerStyle}>{x.correct_choice}</span>
-        </p>
-
-        {x.your_index !== undefined && x.your_index >= 0 && (
-          <p style={{ margin: "6px 0" }}>
-            <span style={reviewLabelStyle}>Your Answer: </span>
-            <span style={incorrectAnswerStyle}>
-              {quiz?.questions?.[x.question_index]?.choices?.[x.your_index]}
+  // quiz in progress...
+  return (
+    <div className="min-h-screen bg-gray-50 px-4 py-10 text-gray-900 transition-colors duration-300 dark:bg-gray-950 dark:text-white">
+      <div className="mx-auto flex min-h-[calc(100vh-5rem)] max-w-3xl items-center justify-center">
+        <div className="w-full rounded-3xl border border-gray-200 bg-white p-8 shadow-md transition-colors dark:border-gray-700 dark:bg-gray-900">
+          <div className="mb-6 flex items-center justify-between gap-4">
+            <h2 className="text-2xl font-bold text-gray-900 dark:text-white">
+              Question {current + 1} / {questions.length}
+            </h2>
+            <span className="text-sm text-gray-500 dark:text-gray-400">
+              Topic: {topic || "General"}
             </span>
-          </p>
-        )}
-      </div>
-    ))}
-  </div>
-)}
-
-
-        {loadingAnalysis && (
-          <div style={resultSectionStyle}>
-            <p>Loading quiz analysis...</p>
           </div>
+
+        <div className="w-full h-2 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden mb-8">
+          <div
+            className="h-full bg-blue-600 dark:bg-blue-500 rounded-full transition-all duration-300"
+            style={{ width: `${((current + 1) / questions.length) * 100}%` }}
+          />
+        </div>
+
+        <p className="text-lg md:text-xl font-medium text-gray-900 dark:text-white">
+          {q.question}
+        </p>
+
+        <div className="grid gap-3 mt-6">
+          {q.choices.map((choice, idx) => (
+            <button
+              key={idx}
+              onClick={() => setSelected(idx)}
+              className={`p-4 rounded-2xl text-left border transition-all duration-200 ${
+                selected === idx
+                  ? "bg-blue-600 text-white border-blue-600 dark:bg-blue-500 dark:border-blue-500"
+                  : "bg-gray-100 text-gray-900 border-gray-200 hover:bg-gray-200 dark:bg-gray-800 dark:text-white dark:border-gray-700 dark:hover:bg-gray-700"
+              }`}
+            >
+              <span className="font-semibold mr-2">
+                {String.fromCharCode(65 + idx)}.
+              </span>
+              {choice}
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-5 text-sm text-gray-500 dark:text-gray-400">
+          Selected:{" "}
+          {selected === null ? "None" : String.fromCharCode(65 + selected)}
+        </div>
+
+        {error && (
+          <p className="text-red-500 dark:text-red-400 mt-4">{error}</p>
         )}
 
-        {!loadingAnalysis && weakTopics.length > 0 && (
-          <div style={resultSectionStyle}>
-            <h3 style={resultSectionTitleStyle}>Topic Performance</h3>
-            <ul>
-              {weakTopics.map((item) => (
-                <li key={item.topic}>
-                  {item.topic}: {item.average_score}% {item.is_weak ? "(Weak)" : "(Strong)"}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
+        <div className="flex gap-3 mt-8">
+          <button
+            onClick={handlePrevious}
+            disabled={isFirst || loadingScore}
+            className={`px-5 py-3 rounded-2xl font-semibold border transition ${
+              isFirst || loadingScore
+                ? "border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 text-gray-400 dark:text-gray-500 cursor-not-allowed"
+                : "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700"
+            }`}
+          >
+            Previous
+          </button>
 
-        {error && <p style={{ color: "red", marginTop: 12 }}>{error}</p>}
-
-        <div style={restartButtonWrapperStyle}>
-          <button onClick={handleRestart} style={primaryButtonStyle}>
-            Start New Quiz
+          <button
+            onClick={handleNext}
+            disabled={selected === null || loadingScore}
+            className={`px-5 py-3 rounded-2xl font-semibold text-white transition ${
+              selected === null || loadingScore
+                ? "bg-blue-300 dark:bg-blue-800 cursor-not-allowed"
+                : "bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400"
+            }`}
+          >
+            {loadingScore ? "Scoring..." : isLast ? "Finish" : "Next"}
           </button>
         </div>
       </div>
     </div>
-    );
-  }
-
-  // quiz in progress...
-  return (
-    <div style={layoutStyle}>
-      <div style={{ padding: 24, maxWidth: 700, width: "100%" }}>
-      <h2>
-        Question {current + 1} / {questions.length}
-      </h2>
-
-      <p style={{ fontSize: 18 }}>{q.question}</p>
-
-      <div style={{ display: "grid", gap: 10, marginTop: 12 }}>
-        {q.choices.map((choice, idx) => (
-          <button
-            key={idx}
-            onClick={() => setSelected(idx)}
-            style={{
-              padding: "10px 12px",
-              borderRadius: 8,
-              border: "1px solid #ddd",
-              textAlign: "left",
-              backgroundColor: selected === idx ? BRAND_BLUE : "#f3f4f6",
-              color: selected === idx ? "white" : "black",
-              cursor: "pointer",
-            }}
-          >
-            {choice}
-          </button>
-        ))}
-      </div>
-
-      <div style={{ marginTop: 16, color: "#555" }}>
-        Selected: {selected === null ? "None" : `${String.fromCharCode(65 + selected)}`}
-      </div>
-
-      {error && <p style={{ color: "red", marginTop: 12 }}>{error}</p>}
-      <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
-        <button
-          onClick={handlePrevious}
-          disabled={isFirst || loadingScore}
-          style={{...secondaryButtonStyle, ...(isFirst || loadingScore ? disabledButtonStyle : {}),}}
-        >
-          Previous
-        </button>
-
-        <button
-          onClick={handleNext}
-          disabled={selected === null || loadingScore}
-          style={{...primaryButtonStyle, ...(selected === null || loadingScore ? disabledButtonStyle : {}),}}
-        >
-          {loadingScore ? "Scoring..." : isLast ? "Finish" : "Next"}
-        </button>
-      </div>
     </div>
-  </div>
   );
 }
